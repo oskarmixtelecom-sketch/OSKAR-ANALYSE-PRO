@@ -1,15 +1,10 @@
-require("dotenv").config();
 
-const http = require("http");
-const fs = require("fs");
-const path = require("path");
-const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.API_FOOTBALL_KEY;
 const API_URL = "https://v3.football.api-sports.io";
+const PUBLIC_DIR = path.resolve(__dirname, "public");
 
 async function football(endpoint) {
   if (!API_KEY) {
@@ -17,7 +12,9 @@ async function football(endpoint) {
   }
 
   const response = await fetch(API_URL + endpoint, {
-    headers: { "x-apisports-key": API_KEY }
+    headers: {
+      "x-apisports-key": API_KEY
+    }
   });
 
   if (!response.ok) {
@@ -25,6 +22,7 @@ async function football(endpoint) {
   }
 
   const data = await response.json();
+
   if (data.errors && Object.keys(data.errors).length) {
     throw new Error(JSON.stringify(data.errors));
   }
@@ -35,21 +33,35 @@ async function football(endpoint) {
 function send(res, status, data) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*"
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store"
   });
+
   res.end(JSON.stringify(data));
 }
 
 function serveFile(req, res) {
-  let pathname = decodeURIComponent(
-    new URL(req.url, "http://localhost").pathname
-  );
+  let pathname;
 
-  if (pathname === "/") pathname = "/index.html";
+  try {
+    pathname = decodeURIComponent(
+      new URL(req.url, "http://localhost").pathname
+    );
+  } catch {
+    res.writeHead(400);
+    return res.end("Adresse invalide");
+  }
 
-  const filePath = path.join(__dirname, "public", pathname);
+  if (pathname === "/") {
+    pathname = "/index.html";
+  }
 
-  if (!filePath.startsWith(path.join(__dirname, "public"))) {
+  const filePath = path.resolve(PUBLIC_DIR, "." + pathname);
+
+  if (
+    filePath !== PUBLIC_DIR &&
+    !filePath.startsWith(PUBLIC_DIR + path.sep)
+  ) {
     res.writeHead(403);
     return res.end("Accès interdit");
   }
@@ -60,49 +72,72 @@ function serveFile(req, res) {
       return res.end("Fichier introuvable");
     }
 
-    const ext = path.extname(filePath);
     const types = {
-      ".html": "text/html",
-      ".css": "text/css",
-      ".js": "application/javascript"
+      ".html": "text/html; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".js": "application/javascript; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".svg": "image/svg+xml",
+      ".ico": "image/x-icon"
     };
+
+    const ext = path.extname(filePath).toLowerCase();
 
     res.writeHead(200, {
       "Content-Type": types[ext] || "application/octet-stream"
     });
+
     res.end(content);
   });
 }
 
 async function analyse(homeId, awayId) {
-  const home = await football(`/fixtures?team=${homeId}&last=10`);
-  const away = await football(`/fixtures?team=${awayId}&last=10`);
+  const home = await football(
+    `/fixtures?team=${encodeURIComponent(homeId)}&last=10`
+  );
+
+  const away = await football(
+    `/fixtures?team=${encodeURIComponent(awayId)}&last=10`
+  );
 
   function stats(matches, teamId) {
     let points = 0;
     let scored = 0;
     let conceded = 0;
+    let count = 0;
 
     for (const match of matches) {
-      const isHome = match.teams.home.id == teamId;
-      const goalsFor = isHome
-        ? match.goals.home : match.goals.away;
-      const goalsAgainst = isHome
-        ? match.goals.away : match.goals.home;
+      if (
+        !match.goals ||
+        match.goals.home == null ||
+        match.goals.away == null
+      ) continue;
 
-      if (goalsFor == null || goalsAgainst == null) continue;
+      const isHome = String(match.teams.home.id) === String(teamId);
+
+      const goalsFor = isHome
+        ? match.goals.home
+        : match.goals.away;
+
+      const goalsAgainst = isHome
+        ? match.goals.away
+        : match.goals.home;
 
       scored += goalsFor;
       conceded += goalsAgainst;
+      count++;
 
       if (goalsFor > goalsAgainst) points += 3;
       else if (goalsFor === goalsAgainst) points += 1;
     }
 
-    const n = matches.length || 1;
+    const n = count || 1;
 
     return {
-      matchs: matches.length,
+      matchs: count,
       points,
       butsMarques: Number((scored / n).toFixed(2)),
       butsEncaisses: Number((conceded / n).toFixed(2))
@@ -112,11 +147,15 @@ async function analyse(homeId, awayId) {
   const h = stats(home, homeId);
   const a = stats(away, awayId);
 
-  const homeScore = 1.15 + h.points / 30 +
-    h.butsMarques * 0.15 - h.butsEncaisses * 0.08;
+  const homeScore =
+    1.15 + h.points / 30 +
+    h.butsMarques * 0.15 -
+    h.butsEncaisses * 0.08;
 
-  const awayScore = 1 + a.points / 30 +
-    a.butsMarques * 0.15 - a.butsEncaisses * 0.08;
+  const awayScore =
+    1 + a.points / 30 +
+    a.butsMarques * 0.15 -
+    a.butsEncaisses * 0.08;
 
   const total = homeScore + awayScore;
 
@@ -124,17 +163,22 @@ async function analyse(homeId, awayId) {
     domicile: h,
     exterieur: a,
     probabilites: {
-      victoireDomicile: Math.round(homeScore / (total + 0.5) * 100),
-      matchNul: Math.round(0.5 / (total + 0.5) * 100),
-      victoireExterieur: Math.round(awayScore / (total + 0.5) * 100)
+      victoireDomicile: Math.round(
+        homeScore / (total + 0.5) * 100
+      ),
+      matchNul: Math.round(
+        0.5 / (total + 0.5) * 100
+      ),
+      victoireExterieur: Math.round(
+        awayScore / (total + 0.5) * 100
+      )
     },
-    avertissement: "Estimation statistique expérimentale, pas une garantie."
+    avertissement:
+      "Estimation statistique expérimentale, pas une garantie."
   };
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
-
+module.exports = async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
@@ -142,6 +186,22 @@ const server = http.createServer(async (req, res) => {
       "Access-Control-Allow-Headers": "Content-Type"
     });
     return res.end();
+  }
+
+  if (req.method !== "GET") {
+    return send(res, 405, {
+      error: "Méthode non autorisée"
+    });
+  }
+
+  let url;
+
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    return send(res, 400, {
+      error: "Adresse invalide"
+    });
   }
 
   try {
@@ -155,22 +215,39 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/leagues") {
       const season = url.searchParams.get("season") || "2026";
-      const data = await football(`/leagues?season=${season}`);
+
+      const data = await football(
+        `/leagues?season=${encodeURIComponent(season)}`
+      );
+
       return send(res, 200, data);
     }
 
     if (url.pathname === "/api/fixtures") {
-      const date = url.searchParams.get("date") ||
+      const date =
+        url.searchParams.get("date") ||
         new Date().toISOString().slice(0, 10);
-      const data = await football(`/fixtures?date=${date}`);
+
+      const data = await football(
+        `/fixtures?date=${encodeURIComponent(date)}`
+      );
+
       return send(res, 200, data);
     }
 
     if (url.pathname === "/api/team") {
       const id = url.searchParams.get("id");
-      if (!id) return send(res, 400, { error: "ID équipe manquant" });
 
-      const data = await football(`/fixtures?team=${id}&last=10`);
+      if (!id) {
+        return send(res, 400, {
+          error: "ID équipe manquant"
+        });
+      }
+
+      const data = await football(
+        `/fixtures?team=${encodeURIComponent(id)}&last=10`
+      );
+
       return send(res, 200, data);
     }
 
@@ -179,23 +256,28 @@ const server = http.createServer(async (req, res) => {
       const away = url.searchParams.get("away");
 
       if (!home || !away) {
-        return send(res, 400, { error: "IDs des deux équipes requis" });
+        return send(res, 400, {
+          error: "IDs des deux équipes requis"
+        });
       }
 
-      return send(res, 200, await analyse(home, away));
+      const result = await analyse(home, away);
+      return send(res, 200, result);
     }
 
     if (url.pathname.startsWith("/api/")) {
-      return send(res, 404, { error: "Route API inconnue" });
+      return send(res, 404, {
+        error: "Route API inconnue"
+      });
     }
 
     return serveFile(req, res);
 
   } catch (error) {
-    return send(res, 500, { error: error.message });
-  }
-});
+    console.error("Erreur OSKAR ANALYSE PRO :", error);
 
-server.listen(PORT, () => {
-  console.log(`OSKAR ANALYSE PRO actif sur le port ${PORT}`);
-});
+    return send(res, 500, {
+      error: error.message || "Erreur serveur"
+    });
+  }
+};
