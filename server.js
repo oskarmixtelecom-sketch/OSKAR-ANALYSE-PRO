@@ -236,7 +236,58 @@ module.exports = async (req, res) => {
   }
 
   try {
-    if (url.pathname === "/api/status") {
+    
+if (url.pathname === "/api/fixtures") {
+  const date =
+    url.searchParams.get("date") ||
+    new Date().toISOString().slice(0, 10);
+
+  // Identifiants des championnats TheSportsDB
+  const leagues = [
+    "4328", // Angleterre
+    "4331", // Allemagne
+    "4332", // Italie
+    "4334", // France
+    "4335", // Espagne
+    "4337", // Pays-Bas
+    "4338", // Belgique
+    "4344", // Portugal
+    "4351", // Brésil
+    "4406"  // Argentine
+  ];
+
+  const results = await Promise.allSettled(
+    leagues.map(id =>
+      sports("eventsday.php", {
+        d: date,
+        l: id
+      })
+    )
+  );
+
+  const events = results
+    .filter(result => result.status === "fulfilled")
+    .flatMap(result => result.value.events || []);
+
+  // Éliminer les doublons
+  const uniqueEvents = [
+    ...new Map(
+      events.map(event => [event.idEvent, event])
+    ).values()
+  ];
+
+  uniqueEvents.sort((a, b) =>
+    String(a.strTimestamp || a.dateEvent)
+      .localeCompare(String(b.strTimestamp || b.dateEvent))
+  );
+
+  return send(
+    res,
+    200,
+    uniqueEvents.map(mapEvent)
+  );
+}
+
       return send(res, 200, {
         online: true,
         apiConfigured: true,
