@@ -1,15 +1,27 @@
 
 const fs = require("fs");
 const path = require("path");
+
 const SPORTSTATS_API_KEY = process.env.SPORTSTATS_API_KEY;
 
+const API_KEY = "123";
+const API_URL =
+  "https://www.thesportsdb.com/api/v1/json/" + API_KEY;
+
+const SPORTSTATS_URL =
+  "https://api.sportstatsapi.com/api/v1";
+
+const PUBLIC_DIR = path.resolve(__dirname, "public");
+
+// SPORTSTATSAPI : MATCHS DU JOUR
 async function getSportStatsMatches(date) {
   if (!SPORTSTATS_API_KEY) {
-    throw new Error("Clé SPORTSTATS_API_KEY introuvable dans Vercel");
+    throw new Error("Clé SPORTSTATS_API_KEY introuvable dans Vercel.");
   }
 
   const url =
-    "https://api.sportstatsapi.com/api/v1/soccer/matches?date=" +
+    SPORTSTATS_URL +
+    "/soccer/matches?date=" +
     encodeURIComponent(date) +
     "&limit=100";
 
@@ -19,68 +31,64 @@ async function getSportStatsMatches(date) {
     }
   });
 
-  const data = await response.json();
+  const result = await response.json();
 
-  if (!response.ok || !data.success) {
+  if (!response.ok || !result.success) {
     throw new Error(
-      data.error?.message || "Erreur SportStatsAPI : " + response.status
+      result.error?.message ||
+      result.message ||
+      "Erreur SportStatsAPI : " + response.status
     );
   }
 
-  return (data.data || []).map(match => ({
-    fixture: {
-      id: match.id,
-      date: match.start_at || match.start_date || "",
-      status: {
-        short: match.status || match.status_code || "NS",
-        long: match.status || match.status_code || "À venir"
+  return (result.data || []).map(match => {
+    const homeScore = match.home_team?.score;
+    const awayScore = match.away_team?.score;
+
+    return {
+      fixture: {
+        id: match.id,
+        date: match.start_at ||
+          (match.start_date && match.start_time
+            ? match.start_date + "T" + match.start_time + "Z"
+            : match.start_date || ""),
+        status: {
+          short: match.status_code || match.status || "NS",
+          long: match.status || match.status_code || "À venir"
+        },
+        venue: {
+          name: match.venue || ""
+        }
       },
-      venue: {
-        name: match.venue || ""
-      }
-    },
-    league: {
-      id: match.league_id,
-      name: match.league_name || "Championnat",
-      logo: ""
-    },
-    teams: {
-      home: {
-        id: match.home_team?.id,
-        name: match.home_team?.display_name || match.home_team?.name || "Domicile",
+      league: {
+        id: match.league_id,
+        name: match.league_name || "Championnat inconnu",
         logo: ""
       },
-      away: {
-        id: match.away_team?.id,
-        name: match.away_team?.display_name || match.away_team?.name || "Extérieur",
-        logo: ""
-      }
-    },
-    goals: {
-      home: match.home_team?.score ?? null,
-      away: match.away_team?.score ?? null
-    },
-    country: ""
-  }));
+      teams: {
+        home: {
+          id: match.home_team?.id,
+          name: match.home_team?.display_name ||
+            match.home_team?.name || "Équipe domicile",
+          logo: ""
+        },
+        away: {
+          id: match.away_team?.id,
+          name: match.away_team?.display_name ||
+            match.away_team?.name || "Équipe extérieure",
+          logo: ""
+        }
+      },
+      goals: {
+        home: homeScore ?? null,
+        away: awayScore ?? null
+      },
+      country: match.country || ""
+    };
+  });
 }
 
-const PUBLIC_DIR = path.resolve(__dirname, "public");
-
-// Liste des championnats à consulter
-const LEAGUES = [
-  "4328", // Angleterre
-  "4331", // Allemagne
-  "4332", // Italie
-  "4334", // France
-  "4335", // Espagne
-  "4337", // Pays-Bas
-  "4338", // Belgique
-  "4344", // Portugal
-  "4351", // Brésil
-  "4406"  // Argentine
-];
-
-// Connexion à TheSportsDB
+// CONNEXION THESPORTSDB POUR L'HISTORIQUE
 async function sports(endpoint, params = {}) {
   const query = new URLSearchParams(params);
 
@@ -91,15 +99,13 @@ async function sports(endpoint, params = {}) {
   const response = await fetch(url);
 
   if (!response.ok) {
-    throw new Error(
-      "Erreur TheSportsDB : " + response.status
-    );
+    throw new Error("Erreur TheSportsDB : " + response.status);
   }
 
   return await response.json();
 }
 
-// Conversion des matchs
+// CONVERSION DES ANCIENS MATCHS
 function mapEvent(event) {
   const homeScore = event.intHomeScore;
   const awayScore = event.intAwayScore;
@@ -122,37 +128,32 @@ function mapEvent(event) {
         name: event.strVenue || ""
       }
     },
-
     league: {
       id: event.idLeague,
       name: event.strLeague || "Championnat inconnu",
       logo: event.strLeagueBadge || ""
     },
-
     teams: {
       home: {
         id: event.idHomeTeam,
         name: event.strHomeTeam || "Équipe domicile",
         logo: event.strHomeTeamBadge || ""
       },
-
       away: {
         id: event.idAwayTeam,
         name: event.strAwayTeam || "Équipe extérieure",
         logo: event.strAwayTeamBadge || ""
       }
     },
-
     goals: {
       home: finished ? Number(homeScore) : null,
       away: finished ? Number(awayScore) : null
     },
-
     country: event.strCountry || ""
   };
 }
 
-// Réponse JSON
+// RÉPONSE JSON
 function send(res, status, data) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -163,7 +164,7 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-// Affichage des fichiers du site
+// AFFICHAGE DES FICHIERS
 function serveFile(req, res) {
   let pathname;
 
@@ -176,14 +177,9 @@ function serveFile(req, res) {
     return res.end("Adresse invalide");
   }
 
-  if (pathname === "/") {
-    pathname = "/index.html";
-  }
+  if (pathname === "/") pathname = "/index.html";
 
-  const filePath = path.resolve(
-    PUBLIC_DIR,
-    "." + pathname
-  );
+  const filePath = path.resolve(PUBLIC_DIR, "." + pathname);
 
   if (
     filePath !== PUBLIC_DIR &&
@@ -214,15 +210,14 @@ function serveFile(req, res) {
     const ext = path.extname(filePath).toLowerCase();
 
     res.writeHead(200, {
-      "Content-Type":
-        types[ext] || "application/octet-stream"
+      "Content-Type": types[ext] || "application/octet-stream"
     });
 
     res.end(content);
   });
 }
 
-// Historique d'une équipe
+// HISTORIQUE D'UNE ÉQUIPE
 async function getTeamMatches(teamId) {
   const data = await sports("eventslast.php", {
     id: teamId
@@ -231,7 +226,7 @@ async function getTeamMatches(teamId) {
   return (data.results || []).map(mapEvent);
 }
 
-// Calcul des statistiques
+// CALCUL DES STATISTIQUES
 function calculateStats(matches, teamId) {
   let points = 0;
   let scored = 0;
@@ -242,9 +237,7 @@ function calculateStats(matches, teamId) {
     if (
       match.goals.home === null ||
       match.goals.away === null
-    ) {
-      continue;
-    }
+    ) continue;
 
     const isHome =
       String(match.teams.home.id) === String(teamId);
@@ -266,11 +259,8 @@ function calculateStats(matches, teamId) {
     conceded += goalsAgainst;
     count++;
 
-    if (goalsFor > goalsAgainst) {
-      points += 3;
-    } else if (goalsFor === goalsAgainst) {
-      points += 1;
-    }
+    if (goalsFor > goalsAgainst) points += 3;
+    else if (goalsFor === goalsAgainst) points += 1;
   }
 
   const n = count || 1;
@@ -283,7 +273,7 @@ function calculateStats(matches, teamId) {
   };
 }
 
-// Analyse de deux équipes
+// ANALYSE DE DEUX ÉQUIPES
 async function analyse(homeId, awayId) {
   const [homeMatches, awayMatches] = await Promise.all([
     getTeamMatches(homeId),
@@ -295,12 +285,10 @@ async function analyse(homeId, awayId) {
 
   if (!home.matchs || !away.matchs) {
     return {
-      erreur:
-        "Historique insuffisant pour analyser les deux équipes.",
+      erreur: "Historique insuffisant pour analyser les deux équipes.",
       domicile: home,
       exterieur: away,
-      avertissement:
-        "Les données gratuites peuvent être incomplètes."
+      avertissement: "Les données gratuites peuvent être incomplètes."
     };
   }
 
@@ -321,27 +309,23 @@ async function analyse(homeId, awayId) {
   return {
     domicile: home,
     exterieur: away,
-
     probabilites: {
       victoireDomicile: Math.round(
         homeScore / (total + 0.5) * 100
       ),
-
       matchNul: Math.round(
         0.5 / (total + 0.5) * 100
       ),
-
       victoireExterieur: Math.round(
         awayScore / (total + 0.5) * 100
       )
     },
-
     avertissement:
-      "Estimation expérimentale. Historique gratuit potentiellement incomplet. Aucune garantie de résultat."
+      "Estimation expérimentale. Aucune garantie de résultat."
   };
 }
 
-// Gestion des requêtes
+// GESTION DES REQUÊTES
 module.exports = async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -349,7 +333,6 @@ module.exports = async (req, res) => {
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type"
     });
-
     return res.end();
   }
 
@@ -370,62 +353,34 @@ module.exports = async (req, res) => {
   }
 
   try {
-
-    // Vérification du serveur
+    // ÉTAT DU SERVEUR
     if (url.pathname === "/api/status") {
       return send(res, 200, {
         online: true,
-        apiConfigured: true,
-        provider: "TheSportsDB",
+        apiConfigured: Boolean(SPORTSTATS_API_KEY),
+        provider: "SportStatsAPI",
         application: "OSKAR ANALYSE PRO"
       });
     }
 
-    // Récupération des matchs de plusieurs championnats
+    // MATCHS DU JOUR AVEC SPORTSTATSAPI
     if (url.pathname === "/api/fixtures") {
       const date =
         url.searchParams.get("date") ||
         new Date().toISOString().slice(0, 10);
 
-      const results = await Promise.allSettled(
-        LEAGUES.map(id =>
-          sports("eventsday.php", {
-            d: date,
-            l: id
-          })
+      const matches = await getSportStatsMatches(date);
+
+      matches.sort((a, b) =>
+        String(a.fixture.date).localeCompare(
+          String(b.fixture.date)
         )
       );
 
-      const events = results
-        .filter(result => result.status === "fulfilled")
-        .flatMap(result =>
-          result.value.events || []
-        );
-
-      const uniqueEvents = [
-        ...new Map(
-          events.map(event => [
-            event.idEvent,
-            event
-          ])
-        ).values()
-      ];
-
-      uniqueEvents.sort((a, b) =>
-        String(a.strTimestamp || a.dateEvent)
-          .localeCompare(
-            String(b.strTimestamp || b.dateEvent)
-          )
-      );
-
-      return send(
-        res,
-        200,
-        uniqueEvents.map(mapEvent)
-      );
+      return send(res, 200, matches);
     }
 
-    // Liste des championnats
+    // CHAMPIONNATS AVEC THESPORTSDB
     if (url.pathname === "/api/leagues") {
       const data = await sports(
         "search_all_leagues.php",
@@ -441,7 +396,6 @@ module.exports = async (req, res) => {
             name: league.strLeague,
             logo: league.strBadge || ""
           },
-
           country: {
             name: league.strCountry || ""
           }
@@ -449,11 +403,54 @@ module.exports = async (req, res) => {
       );
     }
 
-    // Historique d'une équipe
+    // HISTORIQUE D'UNE ÉQUIPE
     if (url.pathname === "/api/team") {
       const id = url.searchParams.get("id");
 
       if (!id) {
+        return send(res, 400, {
+          error: "ID équipe manquant"
+        });
+      }
+
+      const data = await getTeamMatches(id);
+
+      return send(res, 200, data);
+    }
+
+    // ANALYSE
+    if (url.pathname === "/api/analyse") {
+      const home = url.searchParams.get("home");
+      const away = url.searchParams.get("away");
+
+      if (!home || !away) {
+        return send(res, 400, {
+          error: "IDs des deux équipes requis"
+        });
+      }
+
+      const result = await analyse(home, away);
+
+      return send(res, 200, result);
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return send(res, 404, {
+        error: "Route API inconnue"
+      });
+    }
+
+    return serveFile(req, res);
+
+  } catch (error) {
+    console.error("Erreur OSKAR ANALYSE PRO :", error);
+
+    return send(res, 500, {
+      error: error.message || "Erreur serveur"
+    });
+  }
+};
+{
         return send(res, 400, {
           error: "ID équipe manquant"
         });
