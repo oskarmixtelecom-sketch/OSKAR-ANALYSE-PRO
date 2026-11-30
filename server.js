@@ -1,10 +1,68 @@
 
 const fs = require("fs");
 const path = require("path");
+const SPORTSTATS_API_KEY = process.env.SPORTSTATS_API_KEY;
 
-const API_KEY = "123";
-const API_URL =
-  "https://www.thesportsdb.com/api/v1/json/" + API_KEY;
+async function getSportStatsMatches(date) {
+  if (!SPORTSTATS_API_KEY) {
+    throw new Error("Clé SPORTSTATS_API_KEY introuvable dans Vercel");
+  }
+
+  const url =
+    "https://api.sportstatsapi.com/api/v1/soccer/matches?date=" +
+    encodeURIComponent(date) +
+    "&limit=100";
+
+  const response = await fetch(url, {
+    headers: {
+      Authorization: "Bearer " + SPORTSTATS_API_KEY
+    }
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+    throw new Error(
+      data.error?.message || "Erreur SportStatsAPI : " + response.status
+    );
+  }
+
+  return (data.data || []).map(match => ({
+    fixture: {
+      id: match.id,
+      date: match.start_at || match.start_date || "",
+      status: {
+        short: match.status || match.status_code || "NS",
+        long: match.status || match.status_code || "À venir"
+      },
+      venue: {
+        name: match.venue || ""
+      }
+    },
+    league: {
+      id: match.league_id,
+      name: match.league_name || "Championnat",
+      logo: ""
+    },
+    teams: {
+      home: {
+        id: match.home_team?.id,
+        name: match.home_team?.display_name || match.home_team?.name || "Domicile",
+        logo: ""
+      },
+      away: {
+        id: match.away_team?.id,
+        name: match.away_team?.display_name || match.away_team?.name || "Extérieur",
+        logo: ""
+      }
+    },
+    goals: {
+      home: match.home_team?.score ?? null,
+      away: match.away_team?.score ?? null
+    },
+    country: ""
+  }));
+}
 
 const PUBLIC_DIR = path.resolve(__dirname, "public");
 
